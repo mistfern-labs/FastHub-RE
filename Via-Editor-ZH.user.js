@@ -1,17 +1,18 @@
 // ==UserScript==
 // @name         随手改 · Via 网页编辑
 // @namespace    local.via.editor.zh
-// @version      2.2.0
+// @version      2.3.0
 // @downloadURL  https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
 // @updateURL    https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
 // @homepageURL  https://github.com/mistfern-labs/FastHub-RE/blob/via-editor/Via-Editor-ZH.user.js
-// @description  按站点自动替换、连续修改文字和数字、隐藏元素、撤销及临时保留。双指静按一秒唤回。
+// @description  全站自动保存和替换、连续修改文字和数字、隐藏元素、撤销及临时保留。双指静按一秒唤回。
 // @match        *://*/*
 // @noframes
 // @run-at       document-end
 // @grant        GM_registerMenuCommand
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_listValues
 // ==/UserScript==
 // Independent implementation inspired by github.com/CRZX1337/mobile-page-editor-lite
 (()=>{
@@ -77,22 +78,22 @@ function menu(){
  let r=row();for(const s of ['改文字','改数字','隐藏'])button(r,s,()=>select(s),s==='改文字'?'blue':'');
  note('改文字可同时修改数字。连续点选，点「结束」退出。浮钮可拖动换边。');
  r=row();button(r,'撤销',()=>{undo();menu()}).disabled=!history.length;
- button(r,'记录 '+history.length,records);button(r,'恢复手动修改',reset).disabled=!history.length;
+ button(r,'本页 '+history.length,records);button(r,'恢复手动修改',reset).disabled=!history.length;
  button(panel,'自动替换　'+rules.filter(a=>a.on!==false).length+' 条启用',rulePage,'item blue');
- button(panel,'刷新后保留　'+(keep?'已开启 ✓':'已关闭'),()=>{keep=!keep;save();menu()},'item');
- note('仅当前网址和标签页。开启后，本站可读取暂存的改动。');
+ button(panel,'暂存隐藏元素　'+(keep?'已开启 ✓':'已关闭'),()=>{keep=!keep;save();menu()},'item');
+ note('文字和数字自动保存到所有网站。隐藏元素只在当前标签页暂存。');
  r=row();button(r,'收起',()=>close());button(r,'完全隐藏',()=>{sleep=true;close()},'blue');
  note('隐藏后双指静按网页 1 秒唤回，也可从脚本菜单打开。')
 }
 function records(){
- sheet('修改记录');note('按时间倒序显示。撤销会从最新一项开始。');
+ sheet('本页操作');button(panel,'查看全部已保存规则',rulePage,'item');note('按时间倒序显示。撤销会从最新一项开始。');
  button(panel,'返回工具',menu,'item');if(!history.length)note('还没有修改');
  for(const a of [...history].reverse())note(a.hide?'隐藏 · '+a.old.slice(0,50):a.old.slice(0,45)+' → '+a.val.slice(0,45))
 }
-function reset(){sheet('恢复本页手动修改？');note('自动替换规则仍生效，已被网站更新的内容会跳过。');let r=row();button(r,'取消',menu);button(r,'恢复',()=>{let failed=0;while(history.length)if(!undo(false))failed++;save();close();toast(failed?'已跳过 '+failed+' 项':'已恢复')},'blue')}
+function reset(){sheet('恢复本页手动修改？');note('将撤销本页新建的全局替换，之前保存的规则会保留。');let r=row();button(r,'取消',menu);button(r,'恢复',()=>{let failed=0;while(history.length)if(!undo(false))failed++;save();close();toast(failed?'已跳过 '+failed+' 项':'已恢复')},'blue')}
 function key(){return 'via.zh.2:'+route}
 function save(){
- try{if(keep)sessionStorage.setItem(key(),JSON.stringify(history.map(({node,...a})=>a)));else sessionStorage.removeItem(key())}
+ try{if(keep)sessionStorage.setItem(key(),JSON.stringify(history.filter(a=>!a.global).map(({node,...a})=>a)));else sessionStorage.removeItem(key())}
  catch{keep=false;toast('当前页面无法暂存')}
 }
 function path(n){
@@ -108,6 +109,15 @@ function change(n,val,hide=false,restore=null){
 }
 function undo(write=true){
  let a=history.pop();if(!a)return false;
+ if(a.global){
+  if(!readRules())return false;
+  const cur=rules.find(b=>b.from===a.from);
+  if(cur?.id!==a.id)return false;
+  const next=rules.filter(b=>b.from!==a.from);
+  if(a.prev)next.unshift(a.prev);
+  if(!writeRules(next))return false;
+  refreshRules();return true
+ }
  let n=a.node,ok=n.isConnected&&(a.hide?n.style.display==='none':n.data===a.val);
  if(ok){if(a.hide)n.style.setProperty('display',a.display,a.priority);else n.data=a.old}
  if(!a.hide&&!history.some(b=>b.node===n)){manual.delete(n);if(pattern&&n.isConnected)applyText(n)}
@@ -124,6 +134,7 @@ function restore(){
  if(a.hide&&n instanceof HTMLElement&&!blocked(n)&&n.textContent===a.old)change(n,'',true,true);
  else if(!a.hide&&n.nodeType===3&&n.data===a.old&&typeof a.val==='string')change(n,a.val,false,true)
  }
+ save();
  }catch{}
 }
 function edit(n,start=0,end=n.data.length,num=false){
@@ -131,7 +142,10 @@ function edit(n,start=0,end=n.data.length,num=false){
  const input=el('textarea',panel);input.rows=num?1:3;input.value=old.slice(start,end);input.setAttribute('aria-label','新内容');
  const r=row();button(r,'取消',dismiss);button(r,'应用并继续',()=>{
  if(!n.isConnected||n.data!==old){dismiss();toast('页面已更新，请重新选择');return}
- const ok=change(n,old.slice(0,start)+input.value+old.slice(end));dismiss();if(ok)toast('已修改，可继续点选')
+ const val=old.slice(0,start)+input.value+old.slice(end);
+ if(val===old)return dismiss();
+ if(!persistEdit(n,val))return;
+ dismiss();toast('已全局保存，可继续点选')
  },'blue');input.focus();if(num)input.select()
 }
 function numbers(n){
@@ -186,13 +200,44 @@ for(const s of ['touchend','touchcancel'])window.addEventListener(s,stop,true);
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&(mode||!panel.hidden)){e.stopPropagation();if(panel.hidden)close();else dismiss()}},true);
 if(typeof GM_registerMenuCommand==='function')GM_registerMenuCommand('打开随手改',menu);
 
-const ruleKey='via.rules.1:'+location.origin;
+const ruleKey='via.global.v3';
 let rules=[],pattern=null,observer=null,values=new Map(),originals=new WeakMap(),manual=new WeakSet();
 function readRules(){
  try{
- const list=JSON.parse(GM_getValue(ruleKey,'[]'));
- if(Array.isArray(list))rules=list.filter(a=>a&&typeof a.from==='string'&&a.from.trim()&&typeof a.to==='string')
- }catch{}
+ const raw=GM_getValue(ruleKey,'');
+ const list=typeof raw==='string'?JSON.parse(raw||'[]'):raw;
+ if(!Array.isArray(list))throw Error();
+ rules=list.filter(a=>a&&typeof a.from==='string'&&a.from.trim()&&typeof a.to==='string');
+ return true
+ }catch{toast('无法读取全局规则，请检查脚本权限');return false}
+}
+function migrate(){
+ try{
+ const keys=new Set(['via.rules.1:'+location.origin]);
+ if(typeof GM_listValues==='function'){
+ let all=GM_listValues();if(typeof all==='string')all=JSON.parse(all);
+ for(const k of all)if(k.startsWith('via.rules.1:'))keys.add(k)
+ }
+ for(const k of keys){
+ if(GM_getValue('done:'+k,''))continue;
+ const raw=GM_getValue(k,'');if(!raw)continue;
+ const list=typeof raw==='string'?JSON.parse(raw):raw;
+ const next=rules.slice();
+ for(const a of list)if(typeof a?.from==='string'&&a.from.trim()&&typeof a.to==='string'&&!next.some(b=>b.from===a.from))next.push(a);
+ if(writeRules(next))GM_setValue('done:'+k,'1')
+ }
+ }catch{toast('部分旧规则未能导入')}
+}
+function persistEdit(n,val){
+ if(!readRules())return false;
+ const from=base(n),old=n.data;
+ if(!from.trim()){toast('无法保存空白原文');return false}
+ const prev=rules.find(a=>a.from===from),id=Date.now()+'-'+Math.random();
+ const next=rules.filter(a=>a.from!==from);
+ next.unshift({from,to:val,on:true,id});
+ if(!writeRules(next))return false;
+ history.push({global:true,from,old,val,prev,id});
+ manual.delete(n);refreshRules();return true
 }
 function base(n){
  const a=originals.get(n);return a&&a.after===n.data?a.before:n.data
@@ -232,54 +277,30 @@ function writeRules(next){
  }catch{toast('规则保存失败，请检查 Via 脚本存储权限');return false}
  rules=next;return true
 }
-function pending(){
- const map=new Map();
- for(const a of history)if(!a.hide&&!map.has(a.node))map.set(a.node,baseForEdit(a));
- return [...map].filter(([n,s])=>n.isConnected&&s.trim()&&s!==n.data&&history.slice().reverse().find(a=>a.node===n&&!a.hide)?.val===n.data)
-}
-function baseForEdit(a){
- const prev=originals.get(a.node);
- return prev&&prev.after===a.old?prev.before:a.old
-}
-function commitRules(items){
- let next=rules.slice();
- for(const [n,from] of items){
- next=next.filter(a=>a.from!==from);
- next.unshift({from,to:n.data,on:true})
- }
- if(!writeRules(next))return;
- const nodes=new Set(items.map(([n])=>n));
- for(const [n,before] of items){
- manual.delete(n);originals.set(n,{before,after:n.data})
- }
- history=history.filter(a=>!nodes.has(a.node));save();refreshRules();rulePage()
-}
 function rulePage(){
- sheet('自动替换');
+ readRules();refreshRules();sheet('全局自动替换');
  button(panel,'返回工具',menu,'item');
- note('仅限 '+location.host+' · 保存后立即替换本站所有相同文字，包括句子中的匹配项。关闭规则可恢复原文。');
- const items=pending();
- if(items.length){
- note('待保存 · 同一处多次修改只保留最终结果。保存后由规则管理。');
- if(items.length>1&&new Set(items.map(x=>x[1])).size===items.length)button(panel,'全部保存并启用（'+items.length+'）',()=>commitRules(items),'item blue');
- for(const pair of items)button(panel,'保存　'+pair[1]+' → '+(pair[0].data||'（空）'),()=>commitRules([pair]),'item')
- }
+ note('修改后自动保存，所有网站生效。按完整文字片段匹配，关闭可恢复原文。');
  note('已保存 '+rules.length+' 条 · 已开启 '+rules.filter(a=>a.on!==false).length+' 条');
- if(!rules.length&&!items.length)note('先改文字或数字，点「结束」，再回这里保存。');
+ if(!rules.length)note('修改文字或数字后，规则会自动出现在这里。');
  for(const a of rules){
  note(a.from+' → '+(a.to||'（空）'));
  const r=row();
  button(r,a.on===false?'已关闭 · 启用':'已开启 · 关闭',()=>{
- if(writeRules(rules.map(b=>b===a?{...b,on:b.on===false}:b))){refreshRules();rulePage()}
+ if(!readRules())return;
+ if(writeRules(rules.map(b=>b.from===a.from?{...b,on:b.on===false}:b))){refreshRules();rulePage()}
  },a.on===false?'':'blue');
  button(r,'删除',()=>{
  sheet('删除这条规则？');note(a.from+' → '+a.to);
  const rr=row();button(rr,'取消',rulePage);button(rr,'确认删除',()=>{
- if(writeRules(rules.filter(b=>b!==a))){refreshRules();rulePage()}
+ if(readRules()&&writeRules(rules.filter(b=>b.from!==a.from))){refreshRules();rulePage()}
  },'blue')
  })
  }
 }
-close();readRules();restore();refreshRules();
-setInterval(()=>{if(route!==location.href){while(history.length)undo(false);route=location.href;keep=false;close();restore();readRules();refreshRules()}},800)
+close();if(readRules())migrate();restore();refreshRules();
+function syncRules(){const last=JSON.stringify(rules);if(readRules()&&last!==JSON.stringify(rules))refreshRules()}
+window.addEventListener('pageshow',syncRules);
+window.addEventListener('focus',syncRules);
+setInterval(()=>{if(route!==location.href){history=history.filter(a=>!a.global);while(history.length)undo(false);route=location.href;keep=false;close();restore();readRules();refreshRules()}},800)
 })();
