@@ -1,15 +1,17 @@
 // ==UserScript==
 // @name         随手改 · Via 网页编辑
 // @namespace    local.via.editor.zh
-// @version      2.1.0
+// @version      2.2.0
 // @downloadURL  https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
 // @updateURL    https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
 // @homepageURL  https://github.com/mistfern-labs/FastHub-RE/blob/via-editor/Via-Editor-ZH.user.js
-// @description  连续修改文字和数字、隐藏元素、撤销及临时保留。双指静按一秒唤回。
+// @description  按站点自动替换、连续修改文字和数字、隐藏元素、撤销及临时保留。双指静按一秒唤回。
 // @match        *://*/*
 // @noframes
 // @run-at       document-end
 // @grant        GM_registerMenuCommand
+// @grant        GM_getValue
+// @grant        GM_setValue
 // ==/UserScript==
 // Independent implementation inspired by github.com/CRZX1337/mobile-page-editor-lite
 (()=>{
@@ -75,7 +77,8 @@ function menu(){
  let r=row();for(const s of ['改文字','改数字','隐藏'])button(r,s,()=>select(s),s==='改文字'?'blue':'');
  note('改文字可同时修改数字。连续点选，点「结束」退出。浮钮可拖动换边。');
  r=row();button(r,'撤销',()=>{undo();menu()}).disabled=!history.length;
- button(r,'记录 '+history.length,records);button(r,'全部恢复',reset).disabled=!history.length;
+ button(r,'记录 '+history.length,records);button(r,'恢复手动修改',reset).disabled=!history.length;
+ button(panel,'自动替换　'+rules.filter(a=>a.on!==false).length+' 条启用',rulePage,'item blue');
  button(panel,'刷新后保留　'+(keep?'已开启 ✓':'已关闭'),()=>{keep=!keep;save();menu()},'item');
  note('仅当前网址和标签页。开启后，本站可读取暂存的改动。');
  r=row();button(r,'收起',()=>close());button(r,'完全隐藏',()=>{sleep=true;close()},'blue');
@@ -86,7 +89,7 @@ function records(){
  button(panel,'返回工具',menu,'item');if(!history.length)note('还没有修改');
  for(const a of [...history].reverse())note(a.hide?'隐藏 · '+a.old.slice(0,50):a.old.slice(0,45)+' → '+a.val.slice(0,45))
 }
-function reset(){sheet('恢复本页全部修改？');note('已被网站更新的内容会跳过。');let r=row();button(r,'取消',menu);button(r,'恢复',()=>{let failed=0;while(history.length)if(!undo(false))failed++;save();close();toast(failed?'已跳过 '+failed+' 项':'已恢复')},'blue')}
+function reset(){sheet('恢复本页手动修改？');note('自动替换规则仍生效，已被网站更新的内容会跳过。');let r=row();button(r,'取消',menu);button(r,'恢复',()=>{let failed=0;while(history.length)if(!undo(false))failed++;save();close();toast(failed?'已跳过 '+failed+' 项':'已恢复')},'blue')}
 function key(){return 'via.zh.2:'+route}
 function save(){
  try{if(keep)sessionStorage.setItem(key(),JSON.stringify(history.map(({node,...a})=>a)));else sessionStorage.removeItem(key())}
@@ -100,13 +103,14 @@ function change(n,val,hide=false,restore=null){
  if(!p||!p.length||(!hide&&old===val))return false;
  let a={node:n,p,old,val,hide};
  if(hide){a.display=n.style.display;a.priority=n.style.getPropertyPriority('display');n.style.setProperty('display','none','important')}
- else n.data=val;
+ else {manual.add(n);n.data=val}
  history.push(a);if(!restore)save();return true
 }
 function undo(write=true){
  let a=history.pop();if(!a)return false;
  let n=a.node,ok=n.isConnected&&(a.hide?n.style.display==='none':n.data===a.val);
  if(ok){if(a.hide)n.style.setProperty('display',a.display,a.priority);else n.data=a.old}
+ if(!a.hide&&!history.some(b=>b.node===n)){manual.delete(n);if(pattern&&n.isConnected)applyText(n)}
  if(write)save();return ok
 }
 function restore(){
@@ -181,6 +185,101 @@ window.addEventListener('touchmove',e=>{if(points&&Array.from(e.touches).some((t
 for(const s of ['touchend','touchcancel'])window.addEventListener(s,stop,true);
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&(mode||!panel.hidden)){e.stopPropagation();if(panel.hidden)close();else dismiss()}},true);
 if(typeof GM_registerMenuCommand==='function')GM_registerMenuCommand('打开随手改',menu);
-close();restore();
-setInterval(()=>{if(route!==location.href){while(history.length)undo(false);route=location.href;keep=false;close();restore()}},800)
+
+const ruleKey='via.rules.1:'+location.origin;
+let rules=[],pattern=null,observer=null,values=new Map(),originals=new WeakMap(),manual=new WeakSet();
+function readRules(){
+ try{
+ const list=JSON.parse(GM_getValue(ruleKey,'[]'));
+ if(Array.isArray(list))rules=list.filter(a=>a&&typeof a.from==='string'&&a.from.trim()&&typeof a.to==='string')
+ }catch{}
+}
+function base(n){
+ const a=originals.get(n);return a&&a.after===n.data?a.before:n.data
+}
+function applyText(n){
+ if(manual.has(n)||!n.parentElement||blocked(n.parentElement)||n.parentElement.closest('noscript,math,[role="textbox"]'))return;
+ const before=base(n),after=pattern?before.replace(pattern,m=>values.get(m)):before;
+ if(before===after)originals.delete(n);else originals.set(n,{before,after});
+ if(n.data!==after)n.data=after
+}
+function scan(root){
+ if(!root||!root.isConnected)return;
+ if(root.nodeType===3)return applyText(root);
+ if(root.nodeType!==1||root===host)return;
+ const it=document.createTreeWalker(root,4);let n;
+ while((n=it.nextNode()))applyText(n)
+}
+function refreshRules(){
+ observer?.disconnect();
+ values=new Map(rules.filter(a=>a.on!==false).map(a=>[a.from,a.to]));
+ const parts=[...values.keys()].sort((a,b)=>b.length-a.length).map(s=>s.replace(/[.*+?^$()|[\]\\]/g,'\\$&'));
+ const had=pattern;
+ pattern=parts.length?new RegExp(parts.join('|'),'g'):null;
+ if(had||pattern)scan(document.body);
+ if(!pattern)return;
+ observer??=new MutationObserver(batch=>{
+ const roots=new Set();
+ for(const m of batch)if(m.type==='characterData')roots.add(m.target);else for(const n of m.addedNodes)roots.add(n);
+ for(const n of roots)if(!roots.has(n.parentNode)&&document.body?.contains(n))scan(n)
+ });
+ observer.observe(document.documentElement,{subtree:true,characterData:true,childList:true})
+}
+function writeRules(next){
+ try{
+ const raw=JSON.stringify(next);GM_setValue(ruleKey,raw);
+ if(GM_getValue(ruleKey,'')!==raw)throw Error()
+ }catch{toast('规则保存失败，请检查 Via 脚本存储权限');return false}
+ rules=next;return true
+}
+function pending(){
+ const map=new Map();
+ for(const a of history)if(!a.hide&&!map.has(a.node))map.set(a.node,baseForEdit(a));
+ return [...map].filter(([n,s])=>n.isConnected&&s.trim()&&s!==n.data&&history.slice().reverse().find(a=>a.node===n&&!a.hide)?.val===n.data)
+}
+function baseForEdit(a){
+ const prev=originals.get(a.node);
+ return prev&&prev.after===a.old?prev.before:a.old
+}
+function commitRules(items){
+ let next=rules.slice();
+ for(const [n,from] of items){
+ next=next.filter(a=>a.from!==from);
+ next.unshift({from,to:n.data,on:true})
+ }
+ if(!writeRules(next))return;
+ const nodes=new Set(items.map(([n])=>n));
+ for(const [n,before] of items){
+ manual.delete(n);originals.set(n,{before,after:n.data})
+ }
+ history=history.filter(a=>!nodes.has(a.node));save();refreshRules();rulePage()
+}
+function rulePage(){
+ sheet('自动替换');
+ button(panel,'返回工具',menu,'item');
+ note('仅限 '+location.host+' · 保存后立即替换本站所有相同文字，包括句子中的匹配项。关闭规则可恢复原文。');
+ const items=pending();
+ if(items.length){
+ note('待保存 · 同一处多次修改只保留最终结果。保存后由规则管理。');
+ if(items.length>1&&new Set(items.map(x=>x[1])).size===items.length)button(panel,'全部保存并启用（'+items.length+'）',()=>commitRules(items),'item blue');
+ for(const pair of items)button(panel,'保存　'+pair[1]+' → '+(pair[0].data||'（空）'),()=>commitRules([pair]),'item')
+ }
+ note('已保存 '+rules.length+' 条 · 已开启 '+rules.filter(a=>a.on!==false).length+' 条');
+ if(!rules.length&&!items.length)note('先改文字或数字，点「结束」，再回这里保存。');
+ for(const a of rules){
+ note(a.from+' → '+(a.to||'（空）'));
+ const r=row();
+ button(r,a.on===false?'已关闭 · 启用':'已开启 · 关闭',()=>{
+ if(writeRules(rules.map(b=>b===a?{...b,on:b.on===false}:b))){refreshRules();rulePage()}
+ },a.on===false?'':'blue');
+ button(r,'删除',()=>{
+ sheet('删除这条规则？');note(a.from+' → '+a.to);
+ const rr=row();button(rr,'取消',rulePage);button(rr,'确认删除',()=>{
+ if(writeRules(rules.filter(b=>b!==a))){refreshRules();rulePage()}
+ },'blue')
+ })
+ }
+}
+close();readRules();restore();refreshRules();
+setInterval(()=>{if(route!==location.href){while(history.length)undo(false);route=location.href;keep=false;close();restore();readRules();refreshRules()}},800)
 })();
