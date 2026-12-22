@@ -1,0 +1,184 @@
+// ==UserScript==
+// @name         随手改 · Via 网页编辑
+// @namespace    local.via.editor.zh
+// @version      2.0.1
+// @downloadURL  https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
+// @updateURL    https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
+// @homepageURL  https://github.com/mistfern-labs/FastHub-RE/blob/via-editor/Via-Editor-ZH.user.js
+// @description  点选文字和数字、隐藏元素、撤销及临时保留。双指静按一秒唤回。
+// @match        *://*/*
+// @noframes
+// @run-at       document-end
+// @grant        GM_registerMenuCommand
+// ==/UserScript==
+// Independent implementation inspired by github.com/CRZX1337/mobile-page-editor-lite
+(()=>{
+'use strict';
+if(self!==top||document.getElementById('via-edit-zh-v2'))return;
+const host=document.createElement('div');
+host.id='via-edit-zh-v2';
+host.style.cssText='all:initial!important;position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483647!important';
+document.documentElement.append(host);
+const ui=host.attachShadow({mode:'closed'});
+function el(tag,parent,label='',cls=''){
+ const a=document.createElement(tag);a.textContent=label;a.className=cls;parent.append(a);return a
+}
+el('style',ui,`
+*{box-sizing:border-box;font:inherit;line-height:1.45;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+div,button,textarea{font:15px/1.45 system-ui,sans-serif;color:var(--ink)}
+#dock,section{--bg:#fff;--ink:#182336;--soft:#eff3f8;--sub:#576678;--accent:#155ed2;pointer-events:auto}
+@media(prefers-color-scheme:dark){#dock,section{--bg:#1b202a;--ink:#f4f6fa;--soft:#2b3341;--sub:#bcc6d6;--accent:#235dc5}}
+button{border:none;border-radius:15px;min-height:46px;background:var(--soft);padding:9px;cursor:pointer;touch-action:manipulation}
+button:active{opacity:.63}button:disabled{opacity:.4}
+#dock{position:absolute;width:44px;height:46px;touch-action:none;background:#20334d;color:white;font-size:22px;border:1px solid #ffffff50;box-shadow:0 3px 12px #00143330;opacity:.68;user-select:none}
+#dock.pick,.blue{background:var(--accent);color:white;opacity:1}
+aside{position:absolute;inset:0;background:#06172f47;pointer-events:auto;touch-action:none}
+section{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,480px);max-height:85%;overflow:auto;overscroll-behavior:contain;background:var(--bg);color:var(--ink);border-radius:24px 24px 0 0;padding:12px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -6px 32px #14294720;font:15px system-ui}
+header,.row{display:flex;align-items:center;gap:8px;margin:0 0 10px}
+header{font-weight:650;font-size:18px}header button{margin-left:auto;min-width:46px}
+.row button{flex:1;min-width:0}
+.note{font-size:13px;color:var(--sub);margin:8px 1px 13px;overflow-wrap:anywhere}
+textarea{resize:vertical;display:block;background:var(--soft);border:none;border-radius:14px;width:100%;padding:12px;font-size:16px;margin:10px 0;min-height:56px;max-height:30vh}
+.item{display:block;text-align:left;width:100%;margin:6px 0;overflow-wrap:anywhere}
+output{position:absolute;top:10%;left:50%;transform:translateX(-50%);border-radius:20px;background:#12243aed;color:white;font:14px system-ui;padding:10px 16px;width:max-content;max-width:90%;pointer-events:none}
+`);
+const dock=el('button',ui,'✎'),shade=el('aside',ui),panel=el('section',ui),msg=el('output',ui);
+dock.id='dock';dock.type='button';panel.setAttribute('role','dialog');
+let mode='',sleep=false,side=1,pos=.62,delay,history=[],keep=false,route=location.href;
+const vv=window.visualViewport;
+function layout(){
+ const w=vv?.width||innerWidth,h=vv?.height||innerHeight,x=vv?.offsetLeft||0,y=vv?.offsetTop||0;
+ dock.style.left=x+(side?w-46:2)+'px';dock.style.top=y+Math.max(4,(h-52)*pos)+'px';
+ panel.style.left=x+w/2+'px';panel.style.bottom=Math.max(0,host.clientHeight-h-y)+'px';panel.style.maxHeight=h*.86+'px'
+}
+for(const v of [window,vv])if(v)v.addEventListener('resize',layout);
+vv?.addEventListener('scroll',layout);
+function toast(s){clearTimeout(delay);msg.textContent=s;msg.hidden=false;delay=setTimeout(()=>msg.hidden=true,1700)}
+function close(m=''){
+ panel.hidden=shade.hidden=msg.hidden=true;panel.replaceChildren();mode=m;
+ dock.hidden=sleep;dock.classList.toggle('pick',!!m);dock.textContent=m?'×':'✎';
+ dock.setAttribute('aria-label',m?'取消点选':'打开网页编辑');layout()
+}
+function button(p,s,f,c=''){let b=el('button',p,s,c);b.type='button';b.onclick=f;return b}
+function sheet(s){
+ close();dock.hidden=true;panel.hidden=shade.hidden=false;
+ const h=el('header',panel,s);button(h,'×',()=>close()).setAttribute('aria-label','关闭');panel.scrollTop=0
+}
+const row=()=>el('div',panel,'','row'),note=s=>el('div',panel,s,'note');
+shade.onclick=()=>close();
+function select(m){close(m);toast('点选要'+m+'的内容 · × 取消')}
+function menu(){
+ sleep=false;sheet('随手改');
+ let r=row();for(const s of ['改文字','改数字','隐藏'])button(r,s,()=>select(s),s==='改文字'?'blue':'');
+ note('点选时面板自动收起。拖动浮钮可换边，选中后只处理一处。');
+ r=row();button(r,'撤销',()=>{undo();menu()}).disabled=!history.length;
+ button(r,'记录 '+history.length,records);button(r,'全部恢复',reset).disabled=!history.length;
+ button(panel,'刷新后保留　'+(keep?'已开启 ✓':'已关闭'),()=>{keep=!keep;save();menu()},'item');
+ note('仅当前网址和标签页。开启后，本站可读取暂存的改动。');
+ r=row();button(r,'收起',()=>close());button(r,'完全隐藏',()=>{sleep=true;close()},'blue');
+ note('隐藏后双指静按网页 1 秒唤回，也可从脚本菜单打开。')
+}
+function records(){
+ sheet('修改记录');note('按时间倒序显示。撤销会从最新一项开始。');
+ button(panel,'返回工具',menu,'item');if(!history.length)note('还没有修改');
+ for(const a of [...history].reverse())note(a.hide?'隐藏 · '+a.old.slice(0,50):a.old.slice(0,45)+' → '+a.val.slice(0,45))
+}
+function reset(){sheet('恢复本页全部修改？');note('已被网站更新的内容会跳过。');let r=row();button(r,'取消',menu);button(r,'恢复',()=>{let failed=0;while(history.length)if(!undo(false))failed++;save();close();toast(failed?'已跳过 '+failed+' 项':'已恢复')},'blue')}
+function key(){return 'via.zh.2:'+route}
+function save(){
+ try{if(keep)sessionStorage.setItem(key(),JSON.stringify(history.map(({node,...a})=>a)));else sessionStorage.removeItem(key())}
+ catch{keep=false;toast('当前页面无法暂存')}
+}
+function path(n){
+ let p=[];while(n&&n!==document.body){let parent=n.parentNode;if(!parent)return null;p.unshift(Array.prototype.indexOf.call(parent.childNodes,n));n=parent}return p
+}
+function change(n,val,hide=false,restore=null){
+ const old=hide?n.textContent:n.data,p=path(n);
+ if(!p||!p.length||(!hide&&old===val))return false;
+ let a={node:n,p,old,val,hide};
+ if(hide){a.display=n.style.display;a.priority=n.style.getPropertyPriority('display');n.style.setProperty('display','none','important')}
+ else n.data=val;
+ history.push(a);if(!restore)save();return true
+}
+function undo(write=true){
+ let a=history.pop();if(!a)return false;
+ let n=a.node,ok=n.isConnected&&(a.hide?n.style.display==='none':n.data===a.val);
+ if(ok){if(a.hide)n.style.setProperty('display',a.display,a.priority);else n.data=a.old}
+ if(write)save();return ok
+}
+function restore(){
+ try{
+ let list=JSON.parse(sessionStorage.getItem(key())||'null');if(!Array.isArray(list))return;
+ keep=true;
+ for(const a of list){
+ if(!Array.isArray(a?.p)||!a.p.length||!a.p.every(i=>Number.isInteger(i)&&i>=0))continue;
+ const n=a.p.reduce((x,i)=>x?.childNodes[i],document.body);
+ if(!n||blocked(n.parentElement))continue;
+ if(a.hide&&n instanceof HTMLElement&&!blocked(n)&&n.textContent===a.old)change(n,'',true,true);
+ else if(!a.hide&&n.nodeType===3&&n.data===a.old&&typeof a.val==='string')change(n,a.val,false,true)
+ }
+ }catch{}
+}
+function edit(n,start=0,end=n.length,num=false){
+ const old=n.data;sheet(num?'修改数字':'修改文字');
+ const input=el('textarea',panel);input.rows=num?1:3;input.value=old.slice(start,end);input.setAttribute('aria-label','新内容');
+ const r=row();button(r,'取消',()=>close());button(r,'应用',()=>{
+ if(!n.isConnected||n.data!==old){close();toast('页面已更新，请重新选择');return}
+ const ok=change(n,old.slice(0,start)+input.value+old.slice(end));close();if(ok)toast('已修改')
+ },'blue');input.focus();if(num)input.select()
+}
+function numbers(n){
+ const matches=[...n.data.matchAll(/[+−-]?\d+(?:,\d{3})*(?:\.\d+)?/g)];
+ if(!matches.length){toast('这段没有数字，请重新点选');return}
+ const pick=m=>edit(n,m.index,m.index+m[0].length,true);
+ if(matches.length===1)return pick(matches[0]);
+ sheet('选择数字');matches.forEach((m,i)=>button(panel,(i+1)+' · '+m[0]+'　'+n.data.slice(Math.max(0,m.index-7),m.index+m[0].length+7),()=>pick(m),'item'))
+}
+function blocked(t){return !t||t.isContentEditable||!!t.closest('input,textarea,select,option,script,style,noscript,iframe,canvas,video,audio,svg,[contenteditable=true]')}
+function pick(t,x,y){
+ if(blocked(t)||t===document.body||t===document.documentElement)return toast('请选择普通网页文字');
+ if(mode==='隐藏'){
+ if(!(t instanceof HTMLElement)||t.matches('main,form'))return toast('请选择更小的区域');
+ sheet('隐藏这个元素？');note(t.textContent.trim().slice(0,85)||'图片或空白元素');
+ let r=row();button(r,'取消',()=>close());button(r,'确认隐藏',()=>{if(t.isConnected)change(t,'',true);close()},'blue');return
+ }
+ let caret=document.caretPositionFromPoint?.(x,y),n=caret?.offsetNode||document.caretRangeFromPoint?.(x,y)?.startContainer;
+ if(!n||n.nodeType!==3||!t.contains(n)||!n.data.trim()){
+ const list=[...t.childNodes].filter(a=>a.nodeType===3&&a.data.trim());
+ if(list.length!==1)return toast('请直接点在文字上');n=list[0]
+ }
+ if(blocked(n.parentElement))return;
+ if(mode==='改数字')numbers(n);else edit(n)
+}
+function own(e){return e.composedPath().includes(host)}
+for(const name of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','click','auxclick']){
+ window.addEventListener(name,e=>{
+ if(!mode||own(e))return;
+ e.stopImmediatePropagation();
+ if(name==='click'||name==='auxclick'){e.preventDefault();if(name==='click')pick(e.target,e.clientX,e.clientY)}
+ },true)
+}
+let drag,skip=false;
+dock.onpointerdown=e=>{skip=false;drag=[e.clientX,e.clientY];dock.setPointerCapture(e.pointerId)};
+dock.onpointermove=e=>{
+ if(!drag||Math.hypot(e.clientX-drag[0],e.clientY-drag[1])<7)return;
+ skip=true;side=e.clientX>(vv?.width||innerWidth)/2;
+ pos=Math.max(.03,Math.min(.97,(e.clientY-23)/Math.max(1,(vv?.height||innerHeight)-52)));layout()
+};
+dock.onpointerup=dock.onpointercancel=()=>drag=null;
+dock.onclick=()=>{if(skip){skip=false;return}if(mode)close();else menu()};
+let timer,points;
+function stop(){clearTimeout(timer);points=null}
+window.addEventListener('touchstart',e=>{
+ stop();if(!sleep||e.touches.length!==2)return;
+ points=Array.from(e.touches,t=>[t.clientX,t.clientY]);
+ timer=setTimeout(()=>{stop();sleep=false;close();toast('编辑按钮已恢复')},1000)
+},{capture:true,passive:true});
+window.addEventListener('touchmove',e=>{if(points&&Array.from(e.touches).some((t,i)=>!points[i]||Math.hypot(t.clientX-points[i][0],t.clientY-points[i][1])>12))stop()},{capture:true,passive:true});
+for(const s of ['touchend','touchcancel'])window.addEventListener(s,stop,true);
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&(mode||!panel.hidden)){e.stopPropagation();close()}},true);
+if(typeof GM_registerMenuCommand==='function')GM_registerMenuCommand('打开随手改',menu);
+close();restore();
+setInterval(()=>{if(route!==location.href){while(history.length)undo(false);route=location.href;keep=false;close();restore()}},800)
+})();
