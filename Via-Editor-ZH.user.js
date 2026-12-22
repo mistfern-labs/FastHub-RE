@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         随手改 · Via 网页编辑
 // @namespace    local.via.editor.zh
-// @version      2.0.1
+// @version      2.1.0
 // @downloadURL  https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
 // @updateURL    https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
 // @homepageURL  https://github.com/mistfern-labs/FastHub-RE/blob/via-editor/Via-Editor-ZH.user.js
-// @description  点选文字和数字、隐藏元素、撤销及临时保留。双指静按一秒唤回。
+// @description  连续修改文字和数字、隐藏元素、撤销及临时保留。双指静按一秒唤回。
 // @match        *://*/*
 // @noframes
 // @run-at       document-end
@@ -32,6 +32,7 @@ div,button,textarea{font:15px/1.45 system-ui,sans-serif;color:var(--ink)}
 button{border:none;border-radius:15px;min-height:46px;background:var(--soft);padding:9px;cursor:pointer;touch-action:manipulation}
 button:active{opacity:.63}button:disabled{opacity:.4}
 #dock{position:absolute;width:44px;height:46px;touch-action:none;background:#20334d;color:white;font-size:22px;border:1px solid #ffffff50;box-shadow:0 3px 12px #00143330;opacity:.68;user-select:none}
+#dock.pick{font-size:14px;padding:0;font-weight:600}
 #dock.pick,.blue{background:var(--accent);color:white;opacity:1}
 aside{position:absolute;inset:0;background:#06172f47;pointer-events:auto;touch-action:none}
 section{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,480px);max-height:85%;overflow:auto;overscroll-behavior:contain;background:var(--bg);color:var(--ink);border-radius:24px 24px 0 0;padding:12px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -6px 32px #14294720;font:15px system-ui}
@@ -57,21 +58,22 @@ vv?.addEventListener('scroll',layout);
 function toast(s){clearTimeout(delay);msg.textContent=s;msg.hidden=false;delay=setTimeout(()=>msg.hidden=true,1700)}
 function close(m=''){
  panel.hidden=shade.hidden=msg.hidden=true;panel.replaceChildren();mode=m;
- dock.hidden=sleep;dock.classList.toggle('pick',!!m);dock.textContent=m?'×':'✎';
- dock.setAttribute('aria-label',m?'取消点选':'打开网页编辑');layout()
+ dock.hidden=sleep;dock.classList.toggle('pick',!!m);dock.textContent=m==='隐藏'?'取消':m?'结束':'✎';
+ dock.setAttribute('aria-label',m==='隐藏'?'取消点选':m?'结束'+m:'打开网页编辑');layout()
 }
 function button(p,s,f,c=''){let b=el('button',p,s,c);b.type='button';b.onclick=f;return b}
+function dismiss(){close(mode==='隐藏'?'':mode)}
 function sheet(s){
- close();dock.hidden=true;panel.hidden=shade.hidden=false;
- const h=el('header',panel,s);button(h,'×',()=>close()).setAttribute('aria-label','关闭');panel.scrollTop=0
+ dismiss();dock.hidden=true;panel.hidden=shade.hidden=false;
+ const h=el('header',panel,s);button(h,'×',dismiss).setAttribute('aria-label','关闭');panel.scrollTop=0
 }
 const row=()=>el('div',panel,'','row'),note=s=>el('div',panel,s,'note');
-shade.onclick=()=>close();
-function select(m){close(m);toast('点选要'+m+'的内容 · × 取消')}
+shade.onclick=dismiss;
+function select(m){close(m);toast(m==='隐藏'?'点选要隐藏的内容':'连续'+m+' · 点「结束」退出')}
 function menu(){
  sleep=false;sheet('随手改');
  let r=row();for(const s of ['改文字','改数字','隐藏'])button(r,s,()=>select(s),s==='改文字'?'blue':'');
- note('点选时面板自动收起。拖动浮钮可换边，选中后只处理一处。');
+ note('改文字可同时修改数字。连续点选，点「结束」退出。浮钮可拖动换边。');
  r=row();button(r,'撤销',()=>{undo();menu()}).disabled=!history.length;
  button(r,'记录 '+history.length,records);button(r,'全部恢复',reset).disabled=!history.length;
  button(panel,'刷新后保留　'+(keep?'已开启 ✓':'已关闭'),()=>{keep=!keep;save();menu()},'item');
@@ -120,12 +122,12 @@ function restore(){
  }
  }catch{}
 }
-function edit(n,start=0,end=n.length,num=false){
+function edit(n,start=0,end=n.data.length,num=false){
  const old=n.data;sheet(num?'修改数字':'修改文字');
  const input=el('textarea',panel);input.rows=num?1:3;input.value=old.slice(start,end);input.setAttribute('aria-label','新内容');
- const r=row();button(r,'取消',()=>close());button(r,'应用',()=>{
- if(!n.isConnected||n.data!==old){close();toast('页面已更新，请重新选择');return}
- const ok=change(n,old.slice(0,start)+input.value+old.slice(end));close();if(ok)toast('已修改')
+ const r=row();button(r,'取消',dismiss);button(r,'应用并继续',()=>{
+ if(!n.isConnected||n.data!==old){dismiss();toast('页面已更新，请重新选择');return}
+ const ok=change(n,old.slice(0,start)+input.value+old.slice(end));dismiss();if(ok)toast('已修改，可继续点选')
  },'blue');input.focus();if(num)input.select()
 }
 function numbers(n){
@@ -154,7 +156,7 @@ function pick(t,x,y){
 function own(e){return e.composedPath().includes(host)}
 for(const name of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','click','auxclick']){
  window.addEventListener(name,e=>{
- if(!mode||own(e))return;
+ if(!mode||!panel.hidden||own(e))return;
  e.stopImmediatePropagation();
  if(name==='click'||name==='auxclick'){e.preventDefault();if(name==='click')pick(e.target,e.clientX,e.clientY)}
  },true)
@@ -167,7 +169,7 @@ dock.onpointermove=e=>{
  pos=Math.max(.03,Math.min(.97,(e.clientY-23)/Math.max(1,(vv?.height||innerHeight)-52)));layout()
 };
 dock.onpointerup=dock.onpointercancel=()=>drag=null;
-dock.onclick=()=>{if(skip){skip=false;return}if(mode)close();else menu()};
+dock.onclick=()=>{if(skip){skip=false;return}if(mode){close();toast('已结束点选')}else menu()};
 let timer,points;
 function stop(){clearTimeout(timer);points=null}
 window.addEventListener('touchstart',e=>{
@@ -177,7 +179,7 @@ window.addEventListener('touchstart',e=>{
 },{capture:true,passive:true});
 window.addEventListener('touchmove',e=>{if(points&&Array.from(e.touches).some((t,i)=>!points[i]||Math.hypot(t.clientX-points[i][0],t.clientY-points[i][1])>12))stop()},{capture:true,passive:true});
 for(const s of ['touchend','touchcancel'])window.addEventListener(s,stop,true);
-window.addEventListener('keydown',e=>{if(e.key==='Escape'&&(mode||!panel.hidden)){e.stopPropagation();close()}},true);
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&(mode||!panel.hidden)){e.stopPropagation();if(panel.hidden)close();else dismiss()}},true);
 if(typeof GM_registerMenuCommand==='function')GM_registerMenuCommand('打开随手改',menu);
 close();restore();
 setInterval(()=>{if(route!==location.href){while(history.length)undo(false);route=location.href;keep=false;close();restore()}},800)
