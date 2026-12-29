@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name         随手改 · Via 网页编辑
-// @namespace    local.via.editor.zh
+// @name         随手改 · 专属版
+// @namespace    local.via.editor.personal
 // @version      2.3.0
-// @downloadURL  https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
-// @updateURL    https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor/Via-Editor-ZH.user.js
-// @homepageURL  https://github.com/mistfern-labs/FastHub-RE/blob/via-editor/Via-Editor-ZH.user.js
+// @downloadURL  https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor-personal/Via-Editor-ZH.user.js
+// @updateURL    https://raw.githubusercontent.com/mistfern-labs/FastHub-RE/via-editor-personal/Via-Editor-ZH.user.js
+// @homepageURL  https://github.com/mistfern-labs/FastHub-RE/blob/via-editor-personal/Via-Editor-ZH.user.js
 // @description  全站自动保存和替换、连续修改文字和数字、隐藏元素、撤销及临时保留。双指静按一秒唤回。
 // @match        *://*/*
 // @noframes
